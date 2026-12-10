@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KAI — Torre de Tempestade</title>
+<title>KAI — KAI · Serra do Vento</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; color: #eaf9ff; background: #070f1d; font: 15px system-ui, sans-serif; }
@@ -21,19 +21,30 @@
   button:disabled { opacity: .5; cursor: default; }
   #boost { background: #13534f; }
   #gust { background: #733b53; }
+  body { background: #111b18; color: #f6f6e9; }
+  header, .panel { background: #23372f; }
+  #stats { color: #c2e7c8; }
+  canvas { background: #496b69; }
+  #gifts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+  .gift-group { min-width: 0; margin: 0; padding: 7px; border: 1px solid #65776a; border-radius: 9px; }
+  .gift-group legend { padding: 0 4px; font-weight: 650; font-size: 13px; }
+  .gift-group button { display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%; margin: 3px 0; padding: 4px 6px; text-align: left; font-size: 12px; }
+  .gift-group button strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .help { background: #234b40; }
+  .harm { background: #563437; }
+  .gift-group button:last-child { border-color: #dbb47b; color: #ffe8b9; }
 </style>
 <main>
   <header>
-    <h1>Torre de Tempestade</h1>
+    <h1>KAI · Serra do Vento</h1>
     <p id="stats"></p>
   </header>
-  <canvas id="tower" aria-label="KAI pulando entre plataformas em três dimensões"></canvas>
+  <canvas id="tower" aria-label="KAI escalando uma montanha em três dimensões"></canvas>
   <section class="panel" aria-label="Controle da partida">
     <p id="line" aria-live="polite"></p>
     <p id="vote"></p>
+    <div id="gifts" aria-label="Intervenções simuladas em moedas"></div>
     <div class="buttons">
-      <button id="boost" type="button">Empurrar pra frente</button>
-      <button id="gust" type="button">Empurrar pra trás</button>
       <button id="pause" type="button">Pausar</button>
       <button id="restart" type="button">Reiniciar</button>
     </div>
@@ -44,10 +55,17 @@
 
 const PLATFORM_COUNT = 1000;
 const SPACING = 4;
-const FORWARD_PUSH = 11;
-const BACKWARD_PUSH = 10;
-const JUMP_TIME = 0.58;
-const JUMP_HEIGHT = 1.42;
+const JUMP_TIME = 0.65;
+const JUMP_HEIGHT = 1.58;
+const tiers = [
+  { coins: 1, steps: 1, help: "Mão amiga", harm: "Pedra solta" },
+  { coins: 5, steps: 3, help: "Corda curta", harm: "Cascalho" },
+  { coins: 10, steps: 7, help: "Vento a favor", harm: "Vento contrário" },
+  { coins: 30, steps: 15, help: "Linha de ascensão", harm: "Queda de pedras" },
+  { coins: 99, steps: 35, help: "Guincho de resgate", harm: "Deslizamento" },
+  { coins: 199, steps: 80, help: "Resgate aéreo", harm: "Avalanche" },
+  { coins: 299, steps: null, help: "Vitória imediata", harm: "Derrota imediata" },
+];
 
 const canvas = document.getElementById("tower");
 const ctx = canvas.getContext("2d");
@@ -55,8 +73,8 @@ const stats = document.getElementById("stats");
 const line = document.getElementById("line");
 const vote = document.getElementById("vote");
 const pause = document.getElementById("pause");
-const boost = document.getElementById("boost");
-const gust = document.getElementById("gust");
+const gifts = document.getElementById("gifts");
+const giftButtons = [];
 const camera = { x: 2.15, y: 3.3, z: -6 };
 const focus = { x: 0, y: 0.95, z: 4.25 };
 const missedPlatforms = new Set();
@@ -68,12 +86,25 @@ function platformZ(number) {
   return (number - 1) * SPACING;
 }
 
+function elevation(z) {
+  return 0.31 * z + 1.4 * Math.sin(z / 21);
+}
+
+function trailX(z) {
+  return 1.8 * Math.sin(z / 19) + 0.42 * Math.sin(z / 4.5);
+}
+
+function ledge(number) {
+  const z = platformZ(number);
+  return { x: trailX(z), y: elevation(z), z };
+}
+
 function restart() {
   missedPlatforms.clear();
   state = {
-    position: { x: 0, y: 0, z: 0 }, checkpoint: 1, best: 1, falls: 0,
-    action: null, wait: 0.32, paused: false, won: false, visibleTime: 0,
-    line: "KAI › Mil plataformas. Bora ver até onde eu chego.",
+    position: ledge(1), checkpoint: 1, best: 1, falls: 0,
+    action: null, wait: 0.32, paused: false, won: false, lost: false, visibleTime: 0,
+    line: "KAI › O cume tá lá em cima. Bora subir.",
   };
   camera.z = -6;
   focus.z = 4.25;
@@ -86,25 +117,40 @@ function setCheckpoint(number) {
 
 function land(number) {
   setCheckpoint(number);
-  state.position = { x: 0, y: 0, z: platformZ(number) };
+  state.position = ledge(number);
   state.action = null;
   state.wait = 0.075;
   if (number === PLATFORM_COUNT) {
     state.won = true;
-    state.line = "KAI › Plataforma 1.000. Cheguei!";
+    state.line = "KAI › Cheguei ao cume da Serra do Vento!";
   } else if (number % 100 === 0) {
     state.line = "KAI › " + number + " de 1.000. Mantendo o ritmo.";
   }
 }
 
-function push(direction) {
-  if (state.paused || state.won) return;
+function applyGift(tier, direction) {
+  if (state.paused || state.won || state.lost) return;
+  const name = direction > 0 ? tier.help : tier.harm;
+  if (tier.steps === null) {
+    if (direction > 0) {
+      land(PLATFORM_COUNT);
+      state.line = "KAI › 299 moedas! O resgate me levou direto pro cume.";
+    } else {
+      state.action = null;
+      state.lost = true;
+      state.line = "KAI › 299 moedas. A tempestade encerrou a escalada.";
+    }
+    return;
+  }
+
   const from = state.checkpoint;
-  const to = Math.max(1, Math.min(PLATFORM_COUNT,
-    from + (direction > 0 ? FORWARD_PUSH : -BACKWARD_PUSH)));
-  if (to === from) return;
-  state.action = { type: "push", from, to, time: 0, start: { ...state.position } };
-  state.line = direction > 0 ? "KAI › Valeu pelo empurrão!" : "KAI › Me jogaram pra trás. Vou recuperar.";
+  const to = Math.max(1, Math.min(PLATFORM_COUNT, from + direction * tier.steps));
+  if (to !== from) {
+    const duration = 0.34 + Math.sqrt(Math.abs(to - from)) * 0.15;
+    state.action = { type: "push", from, to, time: 0, duration, start: { ...state.position }, name };
+  }
+  const difference = to - from;
+  state.line = "KAI › " + name + " · " + (difference > 0 ? "+" : "") + difference + " apoios.";
 }
 
 function startJump() {
@@ -114,7 +160,7 @@ function startJump() {
 }
 
 function update(dt) {
-  if (state.paused || state.won) return;
+  if (state.paused || state.won || state.lost) return;
   state.visibleTime += dt;
   const action = state.action;
   if (!action) {
@@ -125,15 +171,15 @@ function update(dt) {
 
   action.time += dt;
   if (action.type === "push") {
-    const progress = Math.min(action.time / 0.78, 1);
+    const progress = Math.min(action.time / action.duration, 1);
     const smooth = Math.sin(progress * Math.PI / 2);
     const z = action.start.z + (platformZ(action.to) - action.start.z) * smooth;
     const distance = (z - platformZ(action.from)) / SPACING;
     const crossed = action.to > action.from ? Math.max(0, Math.floor(distance)) : Math.min(0, Math.ceil(distance));
     setCheckpoint(action.from + crossed);
     state.position = {
-      x: action.start.x * (1 - progress),
-      y: action.start.y * (1 - progress) + Math.sin(progress * Math.PI) * 0.88,
+      x: trailX(z) + (action.start.x - trailX(action.start.z)) * (1 - progress),
+      y: elevation(z) + (action.start.y - elevation(action.start.z)) * (1 - progress) + Math.sin(progress * Math.PI) * 0.88,
       z,
     };
     if (progress === 1) land(action.to);
@@ -142,10 +188,11 @@ function update(dt) {
 
   const progress = Math.min(action.time / JUMP_TIME, 1);
   const fallTime = Math.max(action.time - JUMP_TIME, 0);
+  const z = platformZ(action.from) + SPACING * progress;
   state.position = {
-    x: action.miss ? 1.9 * progress * progress : 0,
-    y: Math.sin(progress * Math.PI) * JUMP_HEIGHT - fallTime * fallTime * 28,
-    z: platformZ(action.from) + SPACING * progress,
+    x: trailX(z) + (action.miss ? 1.9 * progress * progress : 0),
+    y: elevation(z) + Math.sin(progress * Math.PI) * JUMP_HEIGHT - fallTime * fallTime * 28,
+    z,
   };
   if (progress < 1) return;
   if (!action.miss) {
@@ -171,13 +218,14 @@ function resize() {
 function draw(dt) {
   const player = state.position;
   const t = Math.min(1, dt * (state.action?.type === "push" ? 21 : 10));
-  const cameraHeight = Math.max(0, player.y) * 0.35;
-  camera.x += (player.x * 0.5 + 2.2 - camera.x) * t;
+  const cameraHeight = elevation(player.z) + Math.max(-0.65, player.y - elevation(player.z)) * 0.35;
+  camera.x += (player.x + 2.65 - camera.x) * t;
   camera.y += (cameraHeight + 3.45 - camera.y) * t;
+  camera.y = Math.max(cameraHeight + 2.4, Math.min(cameraHeight + 4.6, camera.y));
   camera.z += (player.z - 6 - camera.z) * t;
   camera.z = Math.min(player.z - 3.8, Math.max(player.z - 10, camera.z));
-  focus.x += (player.x * 0.55 - focus.x) * t;
-  focus.y += (cameraHeight + 1.6 - focus.y) * t;
+  focus.x += (trailX(player.z + 4) - focus.x) * t;
+  focus.y += (cameraHeight + 2.05 - focus.y) * t;
   focus.z += (player.z + 4.25 - focus.z) * t;
 
   const dx = focus.x - camera.x;
@@ -220,9 +268,9 @@ function draw(dt) {
   }
 
   const sky = ctx.createLinearGradient(0, 0, 0, height);
-  sky.addColorStop(0, "#081329");
-  sky.addColorStop(0.57, "#274d68");
-  sky.addColorStop(1, "#ad7591");
+  sky.addColorStop(0, "#7faeba");
+  sky.addColorStop(0.57, "#b2cdbe");
+  sky.addColorStop(1, "#e8b786");
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, width, height);
 
@@ -246,31 +294,67 @@ function draw(dt) {
     }
     ctx.lineTo(width, height);
     ctx.closePath();
-    ctx.fillStyle = ["#243955", "#354764", "#495873"][layer];
+    ctx.fillStyle = ["#819c96", "#607e6e", "#456859"][layer];
     ctx.fill();
   }
 
-  const steel = ["#3d6382", "#213953", "#142941"];
+  function triangle(vertices, color) {
+    const points = vertices.map(([x, y, z]) => project(x, y, z));
+    if (!points.every(Boolean)) return;
+    faces.push({ points, color, depth: points.reduce((sum, point) => sum + point.depth, 0) / 3 });
+  }
+
   const near = Math.max(1, Math.floor((camera.z + 2) / SPACING) + 1);
-  const far = Math.min(PLATFORM_COUNT, near + 19);
+  const far = Math.min(PLATFORM_COUNT, near + 23);
+  const stone = ["#939487", "#737571", "#565f58"];
+  const moss = ["#7d9566", "#60764e", "#505e49"];
+  const pine = ["#4c795d", "#38634d", "#294d3d"];
+  const rockColors = ["#6c7a69", "#7c8c71", "#88917a", "#677566", "#a0a08b"];
+
+  function hillsidePoint(number, column) {
+    const z = platformZ(number) + 0.65;
+    const x = trailX(z) + column * 4;
+    const shoulder = Math.abs(column);
+    const y = elevation(z) - 1.15 - shoulder * 0.77
+      + Math.sin(number * 0.61 + column * 1.45) * shoulder * 0.68;
+    return [x, y, z];
+  }
+
   for (let number = near; number <= far; number++) {
-    const z = platformZ(number);
-    const marker = number % 100 === 0 || number === 1;
-    const w = marker ? 3.65 : 2.9 - (number % 5) * 0.15;
-    const depth = marker ? 2.7 : 2.28;
-    const deck = marker ? ["#dfb77b", "#93673f", "#694830"] : ["#85cbd4", "#3a7693", "#2a5075"];
-    const trim = marker ? ["#fff3c6", "#ffcd87", "#cd8ca0"] : ["#d7fff6", "#72d9df", "#438f9d"];
-    box(0, -0.34, z, w, 0.34, depth, deck);
-    box(0, -2.15, z, 0.44, 1.81, 0.57, steel);
-    for (const side of [-1, 1]) {
-      box(side * (w / 2 - 0.085), -0.02, z, 0.06, 0.027, depth - 0.2, trim);
-      if (marker) box(side * (w / 2 - 0.2), 0, z + depth * 0.27, 0.15, 0.31, 0.15, trim);
-    }
-    if (number === PLATFORM_COUNT) {
-      for (const side of [-1, 1]) {
-        box(side * 1.1, 0, z + 0.65, 0.22, 2.3, 0.3, trim);
+    if (number < far) {
+      for (let col = -3; col < 3; col++) {
+        const a = hillsidePoint(number, col);
+        const b = hillsidePoint(number, col + 1);
+        const c = hillsidePoint(number + 1, col);
+        const d = hillsidePoint(number + 1, col + 1);
+        const shade = (number * 3 + col + 5) % rockColors.length;
+        triangle([a, b, d], rockColors[shade]);
+        triangle([a, d, c], rockColors[(shade + 2) % rockColors.length]);
       }
-      box(0, 2.15, z + 0.65, 2.4, 0.2, 0.3, trim);
+    }
+    const p = ledge(number);
+    const marker = number % 100 === 0 || number === 1;
+    const w = marker ? 3.5 : 2.35 + (number % 4) * 0.16;
+    const depth = marker ? 2.75 : 2.1 + (number % 3) * 0.1;
+    box(p.x, p.y - 0.54, p.z, w, 0.54, depth, number % 3 ? stone : moss);
+    box(p.x + 0.24, p.y - 1.0, p.z + 0.2, w * 0.78, 0.69, depth * 0.81, stone);
+    if (number % 3 === 0) {
+      const side = number % 2 ? 1 : -1;
+      const [x, y, z] = hillsidePoint(number, side);
+      const top = y + 2.4 + (number % 5) * 0.19;
+      box(x, y, z, 0.19, 1.08, 0.2, ["#917660", "#625040", "#523f34"]);
+      for (let layer = 0; layer < 2; layer++) {
+        const base = y + 0.68 + layer * 0.56;
+        const w = 0.97 - layer * 0.2;
+        triangle([[x-w,base,z-w],[x+w,base,z-w],[x,top+layer*0.42,z]],pine[0]);
+        triangle([[x+w,base,z-w],[x+w,base,z+w],[x,top+layer*0.42,z]],pine[1]);
+        triangle([[x+w,base,z+w],[x-w,base,z+w],[x,top+layer*0.42,z]],pine[2]);
+      }
+    }
+    if (marker) {
+      const flag = number === PLATFORM_COUNT ? ["#ffde96", "#ffbd62", "#db7849"] : ["#ebdfaf", "#d6ad69", "#a38255"];
+      box(p.x + w * 0.37, p.y, p.z + 0.65, 0.08, 1.85, 0.08, stone);
+      triangle([[p.x+w*0.37,p.y+1.85,p.z+0.65],[p.x+w*0.37,p.y+1.16,p.z+0.65],[p.x+w*0.37+0.82,p.y+1.54,p.z+0.65]],flag[0]);
     }
   }
 
@@ -320,15 +404,14 @@ function draw(dt) {
 }
 
 function refreshHud() {
-  const status = "Plataforma " + state.checkpoint + "/1.000 · Recorde " + state.best + " · Quedas " + state.falls;
+  const status = "Apoio " + state.checkpoint + "/1.000 · Recorde " + state.best + " · Quedas " + state.falls;
   if (stats.textContent !== status) stats.textContent = status;
   if (line.textContent !== state.line) line.textContent = state.line;
-  const pushStatus = state.action?.type === "push"
-    ? (state.action.to > state.action.from ? "Empurrão pra frente" : "Empurrão pra trás")
-    : state.won ? "Percurso completo" : "Checkpoint " + state.checkpoint;
-  if (vote.textContent !== pushStatus) vote.textContent = pushStatus;
-  boost.disabled = gust.disabled = state.won || state.paused;
-  pause.disabled = state.won;
+  const statusLine = state.lost ? "Expedição encerrada" : state.won ? "Cume alcançado" :
+    state.action?.type === "push" ? state.action.name : "Checkpoint " + state.checkpoint;
+  if (vote.textContent !== statusLine) vote.textContent = statusLine;
+  for (const button of giftButtons) button.disabled = state.won || state.lost || state.paused;
+  pause.disabled = state.won || state.lost;
   pause.textContent = state.paused ? "Continuar" : "Pausar";
 }
 
@@ -341,8 +424,29 @@ function frame(timestamp) {
   requestAnimationFrame(frame);
 }
 
-boost.onclick = () => push(1);
-gust.onclick = () => push(-1);
+for (const direction of [1, -1]) {
+  const group = document.createElement("fieldset");
+  group.className = "gift-group";
+  const legend = document.createElement("legend");
+  legend.textContent = direction > 0 ? "Ajudas · moedas" : "Sabotagens · moedas";
+  group.append(legend);
+  for (const tier of tiers) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = direction > 0 ? "help" : "harm";
+    const label = document.createElement("span");
+    label.textContent = direction > 0 ? tier.help : tier.harm;
+    const cost = document.createElement("strong");
+    cost.textContent = String(tier.coins);
+    button.title = tier.steps === null ? label.textContent :
+      (direction > 0 ? "+" : "−") + tier.steps + " apoios";
+    button.append(label, cost);
+    button.onclick = () => applyGift(tier, direction);
+    group.append(button);
+    giftButtons.push(button);
+  }
+  gifts.append(group);
+}
 pause.onclick = () => { state.paused = !state.paused; };
 document.getElementById("restart").onclick = restart;
 window.addEventListener("resize", resize);
