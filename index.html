@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KAI — Torre de Tempestade</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #eaf9ff; background: #070f1d; font: 15px system-ui, sans-serif; }
+  main { width: min(100% - 24px, 510px); margin: 16px auto; }
+  h1 { margin: 0; font-size: clamp(24px, 7vw, 40px); letter-spacing: -.065em; }
+  header, .panel { padding: 12px 16px; background: #122137; }
+  header { border-radius: 16px 16px 0 0; }
+  #stats { color: #8ee9f2; margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+  canvas { display: block; width: 100%; height: clamp(330px, 57vh, 650px); background: #172d4b; }
+  .panel { border-radius: 0 0 16px 16px; }
+  #line { min-height: 3em; margin: 0 0 8px; font-size: 17px; }
+  #vote { color: #a8bed2; margin: 0 0 8px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { border: 1px solid #6486a1; border-radius: 8px; padding: 8px 12px; color: inherit; background: #203954; font: inherit; cursor: pointer; }
+  button:focus-visible { outline: 3px solid #8ee9f2; }
+  button:disabled { opacity: .5; cursor: default; }
+  #boost { background: #13534f; }
+  #gust { background: #733b53; }
+</style>
+<main>
+  <header>
+    <h1>Torre de Tempestade</h1>
+    <p id="stats"></p>
+  </header>
+  <canvas id="tower" aria-label="KAI escalando uma torre de plataformas em três dimensões"></canvas>
+  <section class="panel" aria-label="Controle da partida">
+    <p id="line" aria-live="polite"></p>
+    <p id="vote"></p>
+    <div class="buttons">
+      <button id="boost" type="button">Simular impulso</button>
+      <button id="gust" type="button">Simular rajada</button>
+      <button id="pause" type="button">Pausar</button>
+      <button id="restart" type="button">Reiniciar</button>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+
+const platforms = {
+  base:       { x: 0,    y: 0,   z: 0,    width: 3.1, next: ["ledge"] },
+  ledge:      { x: -1.1, y: 1,   z: 3,    width: 2.7, next: ["fork"] },
+  fork:       { x: 0.3,  y: 2,   z: 6,    width: 2.7, next: ["shortcut", "outer"] },
+  shortcut:   { x: 1.4,  y: 4,   z: 10.5, width: 1.65, motion: 0.65, next: ["checkpoint"] },
+  outer:      { x: -2.6, y: 3,   z: 8.5,  width: 2.8, next: ["shelter"] },
+  shelter:    { x: -2.5, y: 4,   z: 11,   width: 2.8, next: ["checkpoint"] },
+  checkpoint: { x: 0,    y: 5,   z: 14,   width: 3.2, next: ["lift"] },
+  lift:       { x: 0.8,  y: 6,   z: 17,   width: 2.3, motion: 0.8, next: ["rim"] },
+  rim:        { x: -0.7, y: 7,   z: 20,   width: 2.45, next: ["summit"] },
+  summit:     { x: 0.3,  y: 8,   z: 23,   width: 3.1, next: [] },
+};
+
+const canvas = document.getElementById("tower");
+const ctx = canvas.getContext("2d");
+const stats = document.getElementById("stats");
+const line = document.getElementById("line");
+const vote = document.getElementById("vote");
+const pause = document.getElementById("pause");
+const boost = document.getElementById("boost");
+const gust = document.getElementById("gust");
+const gravity = 12;
+const camera = { x: 5, y: 4, z: -7 };
+const focus = { x: 0, y: 1, z: 2 };
+let width = 0;
+let height = 0;
+let now = 0;
+let state;
+
+function platformAt(id, time) {
+  const platform = platforms[id];
+  return { ...platform, x: platform.x + (platform.motion || 0) * Math.sin(time * 1.9) };
+}
+
+function say(text) {
+  state.line = text;
+}
+
+function restart() {
+  state = {
+    position: platformAt("base", now), current: "base", checkpoint: "base",
+    falls: 0, shortcutFalls: 0, best: 0, ballot: { boost: 0, gust: 0 },
+    activeEffect: null, jump: null, wait: 3, paused: false, won: false,
+    line: "KAI › Se eu chegar lá em cima, foi técnica. Se eu cair, foi o vento.",
+  };
+}
+
+function launch() {
+  const from = platformAt(state.current, now);
+  const effect = state.ballot.boost > state.ballot.gust ? "boost" :
+    state.ballot.gust > state.ballot.boost ? "gust" : null;
+  state.ballot = { boost: 0, gust: 0 };
+  state.activeEffect = effect;
+  const takeShelter = state.current === "fork" && state.shortcutFalls >= 2;
+  const targetId = from.next[takeShelter ? 1 : 0];
+  const target = platforms[targetId];
+  const up = effect === "boost" ? 9.6 : 8.8;
+  const landingTime = (up + Math.sqrt(up * up - 2 * gravity * (target.y - from.y))) / gravity;
+  const landing = platformAt(targetId, now + landingTime);
+  const wind = effect === "gust" ? 1.95 : 0;
+  const compensation = takeShelter ? wind : wind * 0.25;
+  state.jump = {
+    from, targetId, up, landingTime, elapsed: 0, wind, checked: false,
+    vx: (landing.x - from.x - compensation) / landingTime,
+    vz: (landing.z - from.z) / landingTime,
+  };
+
+  if (takeShelter && state.shortcutFalls >= 2) say("KAI › Já caí duas vezes ali. Vou pela rota protegida.");
+  else if (effect === "boost") say("KAI › Recebi o impulso. Vou aproveitar o embalo.");
+  else if (effect === "gust") say("KAI › Lá vem vento. Vou corrigir no ar!");
+  else if (targetId === "shortcut") say("KAI › Vou cortar caminho pela plataforma móvel. Agora!");
+  else if (targetId === "lift") say("KAI › A plataforma está vindo. Vou saltar onde ela vai estar.");
+}
+
+function land(targetId, platform) {
+  state.current = targetId;
+  state.position = platform;
+  state.jump = null;
+  state.activeEffect = null;
+  state.best = Math.max(state.best, platform.y);
+  state.wait = 3;
+  if (targetId === "checkpoint") {
+    state.checkpoint = targetId;
+    say("KAI › Checkpoint! Se eu cair daqui, volto neste patamar.");
+  }
+  if (targetId === "summit") {
+    state.won = true;
+    say("KAI › Cheguei ao cume. Pode contar as quedas, eu conto a vitória.");
+  }
+}
+
+function update(dt) {
+  if (state.paused || state.won) return;
+  now += dt;
+  if (!state.jump) {
+    state.position = platformAt(state.current, now);
+    state.wait -= dt;
+    if (state.wait <= 0) launch();
+    return;
+  }
+
+  const jump = state.jump;
+  const previousTime = jump.elapsed;
+  jump.elapsed += dt;
+  function positionAt(t) {
+    return {
+      x: jump.from.x + jump.vx * t + jump.wind * (t / jump.landingTime) ** 2,
+      y: jump.from.y + jump.up * t - gravity * t * t / 2,
+      z: jump.from.z + jump.vz * t,
+    };
+  }
+  state.position = positionAt(jump.elapsed);
+  if (!jump.checked && previousTime < jump.landingTime && jump.elapsed >= jump.landingTime) {
+    jump.checked = true;
+    const actual = positionAt(jump.landingTime);
+    const target = platformAt(jump.targetId, now - jump.elapsed + jump.landingTime);
+    if (Math.abs(actual.x - target.x) <= target.width / 2 && Math.abs(actual.z - target.z) <= 1.05) {
+      land(jump.targetId, platformAt(jump.targetId, now));
+      return;
+    }
+    say("KAI › Passei da borda. Segura… Ih.");
+  }
+  if (jump.elapsed > jump.landingTime + 0.85) {
+    state.falls++;
+    if (jump.targetId === "shortcut") state.shortcutFalls++;
+    land(state.checkpoint, platformAt(state.checkpoint, now));
+    say(state.shortcutFalls >= 2 && state.checkpoint === "base"
+      ? "KAI › Mais uma queda no atalho. Na próxima, vou pelo caminho largo."
+      : "KAI › Voltei ao último ponto seguro. Vamos de novo.");
+  }
+}
+
+function resize() {
+  const rect = canvas.getBoundingClientRect();
+  const ratio = Math.min(2, devicePixelRatio || 1);
+  width = rect.width;
+  height = rect.height;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+}
+
+function draw(dt) {
+  const player = state.position;
+  const t = Math.min(1, dt * 4);
+  const cameraHeight = state.jump?.checked ? Math.max(player.y, jumpFloor()) : player.y;
+  function jumpFloor() { return state.jump.from.y - 2; }
+  camera.x += (player.x + 5 - camera.x) * t;
+  camera.y += (cameraHeight + 4.2 - camera.y) * t;
+  camera.z += (player.z - 7 - camera.z) * t;
+  focus.x += (player.x * 0.55 - focus.x) * t;
+  focus.y += (cameraHeight + 1.6 - focus.y) * t;
+  focus.z += (player.z + 3 - focus.z) * t;
+
+  const dx = focus.x - camera.x;
+  const dy = focus.y - camera.y;
+  const dz = focus.z - camera.z;
+  const flat = Math.hypot(dx, dz);
+  const norm = Math.hypot(flat, dy);
+  const rightX = dz / flat;
+  const rightZ = -dx / flat;
+  const focal = Math.min(width, height) * 1.22;
+  const faces = [];
+
+  function project(x, y, z) {
+    const rx = x - camera.x;
+    const ry = y - camera.y;
+    const rz = z - camera.z;
+    const horizontal = (rx * dx + rz * dz) / flat;
+    const depth = (horizontal * flat + ry * dy) / norm;
+    if (depth <= 0.2) return null;
+    return {
+      x: width / 2 + (rx * rightX + rz * rightZ) * focal / depth,
+      y: height * 0.53 - (ry * flat - horizontal * dy) * focal / (depth * norm),
+      depth,
+    };
+  }
+
+  function box(x, y, z, w, h, d, colors) {
+    const corners = [
+      [-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1],
+      [-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1],
+    ].map(([a, b, c]) => project(x + a * w / 2, y + b * h, z + c * d / 2));
+    const sides = [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7], [4, 5, 6, 7]];
+    sides.forEach((side, index) => {
+      const points = side.map((id) => corners[id]);
+      if (points.every(Boolean)) {
+        faces.push({ points, color: colors[index === 4 ? 0 : index % 2 + 1],
+          depth: points.reduce((sum, p) => sum + p.depth, 0) / 4 });
+      }
+    });
+  }
+
+  const sky = ctx.createLinearGradient(0, 0, 0, height);
+  sky.addColorStop(0, "#0c162f");
+  sky.addColorStop(0.6, "#284c69");
+  sky.addColorStop(1, "#775c84");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, width, height);
+  for (let i = 0; i < 44; i++) {
+    ctx.fillStyle = i % 5 ? "#87b0cd44" : "#e0fbff9c";
+    ctx.fillRect((i * 137 % 503) * width / 503, (i * 71 % 269) * height / 450, 2, 2);
+  }
+
+  for (const id of Object.keys(platforms)) {
+    const p = platformAt(id, now);
+    const color = id === "checkpoint" ? ["#ffe295", "#a57836", "#735138"] :
+      id === "summit" ? ["#f0b2ff", "#9f65a7", "#643b87"] :
+      p.motion ? ["#ffa888", "#924e62", "#653957"] : ["#93dce5", "#347794", "#254f74"];
+    box(p.x, p.y - 0.42, p.z, p.width, 0.42, 2.1, color);
+    box(p.x, p.y - 2.5, p.z, 0.36, 2.08, 0.38, ["#3b6684", "#244059", "#183149"]);
+  }
+  box(player.x, player.y, player.z, 0.48, 0.63, 0.4, ["#c9faff", "#41949f", "#276773"]);
+  box(player.x, player.y + 0.61, player.z, 0.59, 0.41, 0.55, ["#f4fff8", "#54c8ca", "#2f8994"]);
+  box(player.x + 0.08, player.y + 0.74, player.z - 0.28, 0.34, 0.11, 0.04, ["#15414c", "#153c4c", "#174a5a"]);
+
+  faces.sort((a, b) => b.depth - a.depth);
+  for (const face of faces) {
+    ctx.beginPath();
+    face.points.forEach((p, index) => index ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+    ctx.closePath();
+    ctx.fillStyle = face.color;
+    ctx.fill();
+    ctx.strokeStyle = "#091b3655";
+    ctx.stroke();
+  }
+}
+
+function refreshHud() {
+  const phase = state.won ? "Cume alcançado" : state.best >= 5 ? "3/3 · Faixa do cume" :
+    state.best >= 2 ? "2/3 · Bifurcação" : "1/3 · Entrada";
+  const status = phase + "  |  Recorde: " + state.best + "/8  |  Quedas: " + state.falls;
+  if (stats.textContent !== status) stats.textContent = status;
+  if (line.textContent !== state.line) line.textContent = state.line;
+  const active = state.activeEffect === "boost" ? " · Impulso em ação" :
+    state.activeEffect === "gust" ? " · Rajada em ação" : "";
+  vote.textContent = state.won ? "Partida encerrada" :
+    "Próximo salto · Impulso " + state.ballot.boost + " × " + state.ballot.gust + " Rajada" + active;
+  boost.disabled = gust.disabled = pause.disabled = state.won;
+  pause.textContent = state.paused ? "Continuar" : "Pausar";
+}
+
+function frame(timestamp) {
+  const dt = previous === null ? 0 : Math.min((timestamp - previous) / 1000, 1 / 30);
+  previous = timestamp;
+  update(dt);
+  draw(dt);
+  refreshHud();
+  requestAnimationFrame(frame);
+}
+
+boost.onclick = () => { state.ballot.boost++; };
+gust.onclick = () => { state.ballot.gust++; };
+pause.onclick = () => { state.paused = !state.paused; };
+document.getElementById("restart").onclick = restart;
+window.addEventListener("resize", resize);
+let previous = null;
+resize();
+restart();
+requestAnimationFrame(frame);
+</script>
+</html>
