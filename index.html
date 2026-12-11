@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KAI · Serra do Vento</title>
+<title>KAI · Escadaria Celeste</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; color: #eaf9ff; background: #070f1d; font: 15px system-ui, sans-serif; }
@@ -33,13 +33,14 @@
   .help { background: #234b40; }
   .harm { background: #563437; }
   .gift-group button:last-child { border-color: #dbb47b; color: #ffe8b9; }
+  body { background:#101a2c; } header,.panel { background:#1b2b42; } #stats { color:#bce4fb; }
 </style>
 <main>
   <header>
-    <h1>KAI · Serra do Vento</h1>
+    <h1>KAI · Escadaria Celeste</h1>
     <p id="stats"></p>
   </header>
-  <canvas id="tower" aria-label="KAI escalando uma montanha em três dimensões"></canvas>
+  <canvas id="tower" aria-label="KAI escalando uma escadaria suspensa no céu em três dimensões"></canvas>
   <section class="panel" aria-label="Controle da partida">
     <p id="line" aria-live="polite"></p>
     <p id="vote"></p>
@@ -53,10 +54,12 @@
 <script>
 "use strict";
 
-const PLATFORM_COUNT = 1000;
-const SPACING = 4;
+const PLATFORM_COUNT = 2000;
+const lapOf = n => Math.floor((n-1)/PLATFORM_COUNT)+1;
+const stepOf = n => (n-1)%PLATFORM_COUNT+1;
+const SPACING = 1.45;
 const JUMP_TIME = 0.65;
-const JUMP_HEIGHT = 1.58;
+const JUMP_HEIGHT = 0.68;
 const tiers = [
   {
     "coins": 1,
@@ -104,7 +107,7 @@ const tiers = [
 
 const canvas = document.getElementById("tower");
 const gl = canvas.getContext("webgl", {antialias:true, alpha:false});
-if (!gl) { document.getElementById("line").textContent = "Ative a aceleração gráfica para abrir a montanha em 3D."; throw Error("WebGL unavailable"); }
+if (!gl) { document.getElementById("line").textContent = "Ative a aceleração gráfica para abrir a escadaria em 3D."; throw Error("WebGL unavailable"); }
 const stats = document.getElementById("stats");
 const line = document.getElementById("line");
 const vote = document.getElementById("vote");
@@ -123,11 +126,11 @@ function platformZ(number) {
 }
 
 function elevation(z) {
-  return 0.31 * z + 1.4 * Math.sin(z / 21);
+  return 0.36 * z;
 }
 
 function trailX(z) {
-  return 1.8 * Math.sin(z / 19) + 0.42 * Math.sin(z / 4.5);
+  return 1.6 * Math.sin(z / 28);
 }
 
 function ledge(number) {
@@ -144,7 +147,7 @@ function restart() {
   state = {
     position: ledge(1), checkpoint: 1, best: 1, falls: 0,
     action: null, wait: 0.32, paused: false, won: false, lost: false, visibleTime: 0,
-    line: "KAI › O cume tá lá em cima. Bora subir.",
+    line: "KAI › Dois mil degraus até a próxima volta. Bora subir.",
   };
   camera.z = -6;
   focus.z = 4.25;
@@ -160,12 +163,8 @@ function land(number) {
   state.position = ledge(number);
   state.action = null;
   state.wait = 0.075;
-  if (number === PLATFORM_COUNT) {
-    state.won = true;
-    state.line = "KAI › Cheguei ao cume da Serra do Vento!";
-  } else if (number % 100 === 0) {
-    state.line = "KAI › " + number + " de 1.000. Mantendo o ritmo.";
-  }
+  if (stepOf(number) === 1 && number > 1) state.line = "KAI › Volta " + lapOf(number) + ". Ainda tem céu pela frente.";
+  else if (number % 100 === 0) state.line = "KAI › Degrau " + stepOf(number) + ". Mantendo o ritmo.";
 }
 
 function applyGift(tier, direction) {
@@ -177,10 +176,10 @@ function applyGift(tier, direction) {
   effects.push({rank, direction, duration, age:0, id:++sequence, steps:tier.steps || 0});
   state.action = null;
   if (tier.steps === null) {
-    if (direction > 0) land(PLATFORM_COUNT);
+    if (direction > 0) { land(lapOf(state.checkpoint)*PLATFORM_COUNT); state.won = true; }
     else state.lost = true;
   }
-  state.line = name + (tier.steps ? " · " + (direction > 0 ? "+" : "−") + tier.steps + " apoios" : direction > 0 ? " · Vitória!" : " · Derrota!");
+  state.line = name + (tier.steps ? " · " + (direction > 0 ? "+" : "−") + tier.steps + " degraus" : direction > 0 ? " · Vitória!" : " · Derrota!");
 }
 
 function advanceEffects(dt) {
@@ -196,11 +195,11 @@ function advanceEffects(dt) {
   }
   for (let i=effects.length-1;i>=0;i--) if (effects[i].age >= effects[i].duration) effects.splice(i,1);
   if (state.won || state.lost) return;
-  travel = Math.max(1,Math.min(PLATFORM_COUNT,travel+forward-backward));
+  travel = Math.max(1,travel+forward-backward);
   const z = platformZ(travel);
   state.position = {x:trailX(z),y:elevation(z)+0.12,z};
   setCheckpoint(Math.round(travel));
-  if (!effects.length || travel >= PLATFORM_COUNT-1e-7) land(Math.round(travel));
+  if (!effects.length) land(Math.round(travel));
 }
 
 function startJump() {
@@ -237,7 +236,7 @@ function update(dt) {
     state.falls++;
     missedPlatforms.add(action.to);
     land(state.checkpoint);
-    state.line = "KAI › Errei a borda. Voltando pra " + state.checkpoint + ".";
+    state.line = "KAI › Errei a borda. Voltando pra " + stepOf(state.checkpoint) + ".";
   }
 }
 
@@ -302,43 +301,55 @@ function shape(m,p,scale,color,direction=up){
 }
 function limb(a,b,r,col){shape(orb,mul(add(a,b),.5),[r,Math.hypot(...sub(a,b))*.55,r],col,sub(b,a));}
 function hash(n){const f=Math.sin(n*127.1)*43758.545;return f-Math.floor(f);}
-function ground(x,z){
- const lateral=x-trailX(z),v=Math.abs(lateral);
- return elevation(z)-1.05-v*.26+Math.sin(x*.47+z*.16)*.4+Math.sin(z*.07+x*.23)*Math.min(v*.12,3)
- +Math.max(0,v-15)*(.46+.39*Math.sin(z*.036+x*.09));
-}
-let region=-99999,terrains=[];
-function terrain(z){
- const next=Math.floor(z/32);if(next===region)return;region=next;
- for(const m of terrains)gl.deleteBuffer(m.buffer);
- const parts=[[],[],[],[]],step=2.5;
- for(let row=-7;row<61;row++)for(let col=-24;col<25;col++){
-   const point=(c,r)=>{const zz=region*32+r*step;const x=c*step;return [x,ground(x,zz),zz];};
-   const a=point(col,row),b=point(col+1,row),c=point(col,row+1),d=point(col+1,row+1);
-   const patch=Math.sin(col*.45+row*.13+region*1.66)+Math.cos(col*.67-row*.08-region);
-   const part=parts[patch>1.2?2:patch<-.65?1:Math.abs(col)>12?3:0];tri(part,a,c,b);tri(part,b,c,d);
+// Bevelled treads, built once and shared by all visible steps.
+function treadMesh(){
+ const out=[], rings=[[-1,.92],[-.75,1],[.67,1],[1,.94]];
+ const corners=[[-.90,-1],[.90,-1],[1,-.82],[1,.82],[.90,1],[-.90,1],[-1,.82],[-1,-.82]];
+ const pt=(r,i)=>[corners[i][0]*rings[r][1],rings[r][0],corners[i][1]*rings[r][1]];
+ for(let r=0;r<3;r++)for(let i=0;i<8;i++){
+  const j=(i+1)%8;tri(out,pt(r,i),pt(r+1,i),pt(r,j));tri(out,pt(r,j),pt(r+1,i),pt(r+1,j));
  }
- terrains=parts.map(mesh);bound=null;
+ for(let i=1;i<7;i++){tri(out,pt(3,0),pt(3,i+1),pt(3,i));tri(out,pt(0,0),pt(0,i),pt(0,i+1));}
+ return mesh(out);
 }
-const grass=[[.37,.47,.31],[.46,.5,.37],[.53,.52,.46],[.35,.42,.39]];
-const bark=[.3,.23,.17],pine=[.15,.31,.24],sage=[.22,.39,.29],slate=[.48,.51,.49],snow=[.92,.94,.91];
+const tread=treadMesh();
 function scenery(p){
- terrain(p.z);terrains.forEach((m,i)=>shape(m,[0,0,0],[1,1,1],grass[i]));
- const start=Math.max(1,Math.floor(p.z/SPACING)-2);
- for(let n=start;n<=Math.min(1000,start+22);n++){
-  const h=ledge(n),w=1.15+hash(n)*.45;
-  shape(rock,[h.x,h.y-.52,h.z],[w,.65,1.42],slate);
-  shape(rock,[h.x,h.y-.20,h.z],[w*.96,.23,1.29],[.58,.60,.50]);
-  for(const sign of [-1,1]){
-   const xx=h.x+sign*(4+hash(n+sign)*13),zz=h.z+hash(n*2)*2,yy=ground(xx,zz),size=.7+hash(n+3)*1.1;
-   shape(orb,[xx,yy+size,zz],[.12,size,.12],bark);
-   for(let k=0;k<3;k++)shape(cone,[xx,yy+(1.35+k*.61)*size,zz],[size*(.93-k*.17),size*(1.05-k*.13),size*(.93-k*.17)],k===2?sage:pine);
-  }
+ const first=Math.max(1,Math.floor(p.z/SPACING)-5);
+ for(let n=first;n<first+75;n++){
+  const q=ledge(n), milestone=n%100===0, tint=.90+.07*hash(n);
+  const color=milestone?[.95,.78,.52]:[.72*tint,.83*tint,.93*tint];
+  shape(tread,[q.x,q.y-.14,q.z],[1.42,.14,.66],color);
+  shape(tread,[q.x,q.y-.132,q.z],[1.425,.022,.665],milestone?[1,.92,.71]:[.41,.83,.92]);
  }
- for(let i=-3;i<=3;i++){
-  const zz=p.z+122+hash(i)*25,xx=i*29+7,yy=elevation(p.z)-10,hh=25+hash(i+7)*19;
-  shape(cone,[xx,yy,zz],[34,hh,28],[.43,.49,.52]);shape(cone,[xx,yy+hh*.79,zz],[7.6,hh*.22,6.25],snow);
- }
+}
+// Sky and atmospheric cloud banks, evaluated behind the depth-tested 3D scene.
+const skyProgram=gl.createProgram();
+gl.attachShader(skyProgram,shader(gl.VERTEX_SHADER,`attribute vec2 xy;varying vec2 uv;void main(){uv=xy;gl_Position=vec4(xy,0.,1.);}`));
+gl.attachShader(skyProgram,shader(gl.FRAGMENT_SHADER,`precision highp float;
+varying vec2 uv;uniform vec3 f,r,u;uniform float ratio,clock;
+float hash2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),a=fract(p);a=a*a*(3.-2.*a);
+return mix(mix(hash2(i),hash2(i+vec2(1,0)),a.x),mix(hash2(i+vec2(0,1)),hash2(i+1.),a.x),a.y);}
+float clouds(vec2 p){return .55*noise(p)+.28*noise(p*2.04)+.13*noise(p*4.19)+.04*noise(p*8.3);}
+void main(){
+ vec3 ray=normalize(f+r*uv.x*ratio/1.73+u*uv.y/1.73);
+ vec3 col=mix(vec3(.98,.79,.71),vec3(.29,.57,.84),smoothstep(-.09,.58,ray.y));
+ float sun=max(0.,dot(ray,normalize(vec3(-.55,.27,1.))));
+ col+=vec3(.46,.25,.10)*pow(sun,22.)+vec3(.8,.73,.52)*smoothstep(.9984,.9993,sun);
+ vec2 q=ray.xz/(.16+abs(ray.y+.06))*2.6+vec2(clock*.017,0.);
+ float v=clouds(q);float mask=smoothstep(.39,.68,v)*(1.-smoothstep(-.13,.09,ray.y));
+ col=mix(col,mix(vec3(.67,.68,.81),vec3(1.,.94,.89),smoothstep(.38,.77,v)),mask*.94);
+ gl_FragColor=vec4(col,1.);
+}`));
+gl.linkProgram(skyProgram);if(!gl.getProgramParameter(skyProgram,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(skyProgram));
+const skyBuffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,skyBuffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+const skyAttr=gl.getAttribLocation(skyProgram,"xy");
+const skyLoc=Object.fromEntries(["f","r","u","ratio","clock"].map(k=>[k,gl.getUniformLocation(skyProgram,k)]));
+function drawSky(f,r,u){
+ gl.disable(gl.DEPTH_TEST);gl.useProgram(skyProgram);gl.bindBuffer(gl.ARRAY_BUFFER,skyBuffer);
+ attrib.forEach(i=>gl.disableVertexAttribArray(i));gl.enableVertexAttribArray(skyAttr);gl.vertexAttribPointer(skyAttr,2,gl.FLOAT,false,0,0);
+ gl.uniform3fv(skyLoc.f,f);gl.uniform3fv(skyLoc.r,r);gl.uniform3fv(skyLoc.u,u);gl.uniform1f(skyLoc.ratio,canvas.width/canvas.height);gl.uniform1f(skyLoc.clock,state.visibleTime);
+ gl.drawArrays(gl.TRIANGLES,0,3);gl.disableVertexAttribArray(skyAttr);gl.useProgram(program);gl.enable(gl.DEPTH_TEST);attrib.forEach(i=>gl.enableVertexAttribArray(i));bound=null;
 }
 const ink=[.11,.17,.22],gold=[1,.72,.24],turq=[.17,.70,.70],boots=[.18,.16,.14];
 function figure(base,size,phase,col,role,rank=0){
@@ -397,16 +408,17 @@ function draw(dt){
  else camPos=add(camPos,mul(sub(desired,camPos),1-Math.exp(-dt*14)));
  const target=[trailX(p.z+3),floor+1.8,p.z+3],front=unit(sub(target,camPos)),right=unit(cross(up,front)),vertical=cross(front,right);
  gl.clearColor(.66,.78,.82,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ drawSky(front,right,vertical);
  set("eye",camPos);set("front",front);set("side",right);set("vertical",vertical);gl.uniform1f(uniforms.aspect,canvas.width/canvas.height);
  scenery(p);figure(base,1.06,state.visibleTime*8.6,turq,0);
  effects.forEach(f=>apparition(f,base,camPos,front,right,vertical));
 }
 function refreshHud() {
-  const status = "Apoio " + state.checkpoint + "/1.000 · Recorde " + state.best + " · Quedas " + state.falls;
+  const status = "Volta " + lapOf(state.checkpoint) + " · Degrau " + stepOf(state.checkpoint) + "/2.000 · Recorde " + state.best + " · Quedas " + state.falls;
   if (stats.textContent !== status) stats.textContent = status;
   if (line.textContent !== state.line) line.textContent = state.line;
-  const statusLine = effects.length ? effects.length + " intervenção(ões) em cena" : state.lost ? "Expedição encerrada" : state.won ? "Cume alcançado" :
-    state.action?.type === "push" ? state.action.name : "Checkpoint " + state.checkpoint;
+  const statusLine = effects.length ? effects.length + " intervenção(ões) em cena" : state.lost ? "Expedição encerrada" : state.won ? "Vitória" :
+    state.action?.type === "push" ? state.action.name : "Checkpoint " + stepOf(state.checkpoint);
   if (vote.textContent !== statusLine) vote.textContent = statusLine;
   for (const button of giftButtons) button.disabled = state.won || state.lost || state.paused;
   pause.disabled = state.won || state.lost;
@@ -437,7 +449,7 @@ for (const direction of [1, -1]) {
     const cost = document.createElement("strong");
     cost.textContent = String(tier.coins);
     button.title = tier.steps === null ? label.textContent :
-      (direction > 0 ? "+" : "−") + tier.steps + " apoios";
+      (direction > 0 ? "+" : "−") + tier.steps + " degraus";
     button.append(label, cost);
     button.onclick = () => applyGift(tier, direction);
     group.append(button);
